@@ -5,6 +5,8 @@
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!-- The test project lives in a subfolder; keep its sources out of this app's globs. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);RulesEngineDemo.Tests\**</DefaultItemExcludes>
   </PropertyGroup>
 
 </Project>

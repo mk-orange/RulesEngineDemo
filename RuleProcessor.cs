@@ -20,18 +20,18 @@ namespace RulesEngineDemo
         {
             // 1. Get all rules whose conditions are completely satisfied
             var activeMatches = _allRules
-                .Select(rule => new { Rule = rule, Result = rule.Evaluate(context) })
+                .Select(rule => new MatchInfo(rule.RuleId, rule.Evaluate(context), rule.ShrinkRules.ToList()))
                 .Where(x => x.Result.IsMatch)
                 .ToList();
 
-            // 2. Aggregate every single 'shrink' command issued by the winning rules
-            var rulesToSuppress = activeMatches
-                .SelectMany(x => x.Rule.ShrinkRules)
-                .ToHashSet();
+            // 2. Aggregate every 'shrink' command issued by *effective* matches
+            //    (a routing node only suppresses its parent when one of its
+            //    children actually resolved to an outcome — see ComputeSuppressions)
+            var rulesToSuppress = ComputeSuppressions(activeMatches);
 
             // 3. Prune the graph: remove any rule that was shrunk by a deeper/stricter match
             var survivingRules = activeMatches
-                .Where(x => !rulesToSuppress.Contains(x.Rule.RuleId))
+                .Where(x => !rulesToSuppress.Contains(x.RuleId))
                 .ToList();
 
             // 4. Eliminate routing nodes (nodes with empty strings in the diagram)
@@ -43,7 +43,7 @@ namespace RulesEngineDemo
             if (finalRulesWithOutcomes.Count == 0) return "5%"; // Global Fallback
             if (finalRulesWithOutcomes.Count > 1)
             {
-                var conflictNames = string.Join(", ", finalRulesWithOutcomes.Select(x => x.Rule.RuleId));
+                var conflictNames = string.Join(", ", finalRulesWithOutcomes.Select(x => x.RuleId));
                 throw new InvalidOperationException(
                     $"Diagram Configuration Error: Multiple matching leaf outcomes detected: {conflictNames}");
             }
@@ -65,8 +65,15 @@ namespace RulesEngineDemo
             var initialMatches = totalEvaluations.Where(e => e.IsMatch).ToList();
             explanation.MatchedRules.AddRange(initialMatches);
 
-            // 2. Identify everything to suppress/shrink
-            var explicitShrinkCommands = initialMatches.SelectMany(m => m.ShrinkTargets).ToHashSet();
+            // 2. Identify everything to suppress/shrink. Only *effective* matches
+            //    contribute their shrink commands: a routing node (empty outcome)
+            //    suppresses its parent only when one of its children resolved to an
+            //    outcome, so a department match with no qualifying category falls
+            //    back to the parent promo instead of the global baseline.
+            var explicitShrinkCommands = ComputeSuppressions(
+                initialMatches
+                    .Select(m => new MatchInfo(m.RuleId, new RuleResponse(true, m.DeclaredOutcome), m.ShrinkTargets))
+                    .ToList());
 
             // 3. Prune the collections into survival structures
             foreach (var match in initialMatches)
@@ -107,5 +114,52 @@ namespace RulesEngineDemo
 
             return explanation;
         }
+
+        // Computes the set of RuleIds that should be suppressed, honoring shrink
+        // commands only from "effective" matches.
+        //
+        // A match is effective when it either:
+        //   * declares a real (non-empty) outcome — a genuine leaf/level, or
+        //   * is a routing node (empty outcome) that is itself shrunk by another
+        //     effective match — i.e. one of its children actually resolved.
+        //
+        // This is resolved to a fixed point so chains of routing nodes propagate
+        // correctly. The previous implementation applied a routing node's shrink
+        // command unconditionally, which let a matched-but-unresolved department
+        // node suppress its parent promo and silently drop to the 5% baseline.
+        private static HashSet<string> ComputeSuppressions(IReadOnlyCollection<MatchInfo> matches)
+        {
+            var effective = matches
+                .Where(m => !string.IsNullOrEmpty(m.Result.Outcome))
+                .Select(m => m.RuleId)
+                .ToHashSet();
+
+            bool changed = true;
+            while (changed)
+            {
+                changed = false;
+                foreach (var node in matches)
+                {
+                    if (effective.Contains(node.RuleId)) continue;
+
+                    bool targetedByEffective = matches.Any(
+                        m => effective.Contains(m.RuleId) && m.ShrinkTargets.Contains(node.RuleId));
+
+                    if (targetedByEffective)
+                    {
+                        effective.Add(node.RuleId);
+                        changed = true;
+                    }
+                }
+            }
+
+            return matches
+                .Where(m => effective.Contains(m.RuleId))
+                .SelectMany(m => m.ShrinkTargets)
+                .ToHashSet();
+        }
+
+        // Internal view of a matched rule used while resolving suppressions.
+        private sealed record MatchInfo(string RuleId, RuleResponse Result, IReadOnlyList<string> ShrinkTargets);
     }
 }
