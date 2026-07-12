@@ -37,6 +37,14 @@ namespace RulesEngineDemo
             var generalTrace = engineProcessor.DetermineOutcomeWithTrace(generalPromoContext);
             generalTrace.PrintToConsole();
 
+            // SCENARIO C: A department routing node matches, but no category leaf qualifies.
+            // The Grocery node defers downward yet has no matching child, so it must fall
+            // back to the parent Black Friday promo (20%) rather than the global baseline (5%).
+            Console.WriteLine("Executing Scenario C: Matched department, no qualifying category...\n");
+            var unresolvedCategoryContext = new EvaluationContext("Black Friday", "Grocery", "Produce");
+            var unresolvedCategoryTrace = engineProcessor.DetermineOutcomeWithTrace(unresolvedCategoryContext);
+            unresolvedCategoryTrace.PrintToConsole();
+
             Console.ReadLine();
         }
     }
